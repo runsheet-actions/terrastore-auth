@@ -1,0 +1,43 @@
+name: Terrastore Auth
+description: >-
+  Mint a GitHub OIDC token for terrastore and expose it to subsequent Terraform
+  steps as TF_TOKEN_<hostname>. Requires `permissions: { id-token: write }` on
+  the job.
+
+inputs:
+  hostname:
+    description: Terrastore hostname (e.g. terrastore.runsheet.dev).
+    required: false
+    default: terrastore.runsheet.dev
+  audience:
+    description: OIDC audience to request. Must match the terrastore server's --audience flag.
+    required: false
+    default: terrastore
+
+runs:
+  using: composite
+  steps:
+    - name: Mint OIDC token for terrastore
+      shell: bash
+      env:
+        INPUT_HOSTNAME: ${{ inputs.hostname }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          echo "::error::OIDC token not available. Add 'permissions: { id-token: write }' to the job."
+          exit 1
+        fi
+        token=$(curl -sSfL \
+          -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${INPUT_AUDIENCE}" \
+          | jq -r '.value')
+        if [ -z "$token" ] || [ "$token" = "null" ]; then
+          echo "::error::Failed to mint OIDC token"
+          exit 1
+        fi
+        echo "::add-mask::$token"
+        suffix="${INPUT_HOSTNAME//-/__45__}"
+        suffix="${suffix//./_}"
+        echo "TF_TOKEN_${suffix}=$token" >> "$GITHUB_ENV"
+        echo "Minted OIDC token; TF_TOKEN_${suffix} exported for subsequent steps."
